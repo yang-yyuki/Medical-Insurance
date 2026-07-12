@@ -1,0 +1,217 @@
+---
+title: "project"
+author: "Terry Yang"
+date: "2026-05-03"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+dataset = read.csv("C:/Users/yangy/Documents/uiuc/4/medical-charges.csv")
+```
+
+```{r}
+head(dataset)
+```
+
+```{r}
+names(dataset)
+```
+
+see var name
+
+2.data clean
+```{r}
+colSums(is.na(dataset))
+```
+According to the result, thankfully, there are no missing value in this dataset. Thus we do not need to remove any value from this medical charge dataset.
+
+In order to use linear regression to analyze the dataset, we need to change char type to factor type.
+```{r}
+str(dataset)
+```
+From the result, we need to change the variable type (sex, smoker, region) to factor
+
+```{r}
+dataset$sex = as.factor(dataset$sex)
+dataset$smoker = as.factor(dataset$smoker)
+dataset$region = as.factor(dataset$region)
+```
+Then, we want to check is there any negative value 
+
+```{r}
+summary(dataset)
+```
+By observation, there is no negative value so we can keep the original dataset without change.
+
+EDA part
+
+```{r}
+summary(dataset)
+```
+From summary, about categorical variable, we can see the proportion of female and male are roughly the same, also the region distribution is pretty fair. But the number of non-smoker is significantly greater than the number of smoker. The response variable shows right skewed from the mean 13270 is greater than the median 9382. We want to find the reason of this right-skewed distribution in the following part of linear regression.
+
+In order to verify the distribution of the response variable, we plot histogram of charges.
+```{r}
+hist(dataset$charges, main = "distribution of charges", xlab = "charges")
+```
+From the plot, we can visually observe a right-skewed distribution of medical charges. Therefore, a log transformation may be considered in future modeling step.
+
+Then, we want to find the relationship of numerical variable to the medical charges.
+```{r}
+boxplot(charges ~ children, data = dataset)
+plot(charges ~ age, data = dataset)
+plot(charges ~ bmi, data = dataset)
+```
+The first plot do not show a clear trend between number of children and charges. From the second graph, we can observe that the general increasing trend between age and charges. However, within the same age group, the data shows a stratified phenomenon. The third graph does not exhibit a clear linear relationship between bmi and charges, but the data also shows a stratified phenomenon. From this phenomenon, we might think some variable may interact with these variables.
+
+Therefore, we want to check whether is categorical variable may influence the relationship
+```{r}
+boxplot(charges ~ region, data = dataset)
+boxplot(charges ~ sex, data = dataset)
+boxplot(charges ~ smoker, data = dataset)
+```
+From the first plot, although each region's distribution have slightly difference, the median of each region is almost the same which indicates region do not have a strong effect. The sex plot indicates sex variable do not have significant effect since the median of female and male are generally the same.
+However, from the third plot, we see a clear difference between the distribution of non-smoker to smoker. Medical charges of smoker is significantly higher than the charges of non-smoker. This result indicate that smoking status is an important factor affecting medical charges.
+
+Next, we want to find potential outliers in numerical variables.
+```{r}
+boxplot(dataset$charges, main = "Medical charges", ylab = "charges")
+boxplot(dataset$bmi, main = "bmi", ylab = "charges")
+boxplot(dataset$age, main = "age", ylab = "charges")
+```
+The distribution of charges shows number of extreme high-value outliers. In contrast, BMI values have few high outliers and age variable appears to be no noticeable outliers.
+
+We want to check multicollinearity issue among numerical variables.
+```{r}
+pairs(dataset[, c("age", "bmi", "children")], main = "check of multicollinearity")
+```
+From the result, No strong linear relationships are observed among the numeric variables, suggesting that there does not have issue of multicollinearity.
+
+For this part, we first fit a full model with all predictors to the response variable charges.
+```{r}
+full = lm(charges ~ ., data = dataset)
+summary(full)
+```
+We can see all the coefficients of each predictor, for example, 256.9 is the coefficient of age which means every increase of age would increase 256.9 dollar of medical charges when holding other variable unchanged. The coefficient of smokeryes suggests, holding other variable constant, compared to non-smoker, smoker would increase medical cost 23848.5 dollars. The R-squared value in this model means that the variation in medical charges can be explained by the predictors in the model. The adjusted R-squared of this model is 0.7494.
+
+Next, we wan to check assumption and diagnostics. First we check fit the plot fit value vs residuals, to check linearity.
+```{r}
+fit = fitted(full)
+residual = resid(full)
+plot(fit, residual, xlab = "fit value",main = "fit value vs residuals")
+abline(h = 0, col = "red")
+```
+The residuals are not randomly scattered around the zero line. The data form several clustered patterns, suggesting that the current model may not capture the structure of the data well. In order to visually check normality, we test qq plot.
+```{r}
+qqnorm(residual)
+qqline(residual)
+```
+We clearly visually see the residuals of this model do not show a good normality, the tail of data greatly deviate from the reference line. This result is also can be seen by the shapiro-Wilk test.
+```{r}
+shapiro.test(residual)
+```
+From this test, we can see that the residuals are not normally distributed.To get further investigation, we need to check the leverage.
+
+```{r}
+lev = hatvalues(full)
+n = nrow(dataset)
+p = length(coef(full))
+which(lev > 2 * p / n)
+cook <- cooks.distance(full)
+which(cook > 4 / n)
+```
+To identify potentially influential observations, leverage values and Cook's distance were examined. Using the common guideline of 2p/n, 13 observations were identified as high-leverage points. Since these observations account for only a small proportion of the dataset (13 out of 1338), there is limited evidence that high-leverage observations are a major concern for this model.
+Cook's distance was also calculated using the guideline of 4/n. Several observations exceeded this threshold. However, because the dataset contains 1338 observations, the value of 4/n is very small. Therefore, there is no sufficient evidence to justify removing them from the analysis.
+```{r}
+library(boot)
+full_glm = glm(charges ~ ., data = dataset)
+
+set.seed(420)
+
+cv_full = cv.glm(dataset, full_glm, K = 10)
+
+cv_full$delta
+
+sqrt(cv_full$delta[1])
+```
+The estimated cross-validation mean squared error (MSE) was 37,059,714. Taking the square root of the cross-validation MSE gives a root mean squared error (RMSE) of 6087.67. This indicates that, on average, the model's predicted medical charges differ from the observed charges by approximately $6,088 for unseen data. This RMSE will serve as the baseline for comparing the predictive performance of alternative models in the next section.
+
+```{r}
+step_model <- step(full, direction = "backward")
+
+summary(step_model)
+```
+Backward selection based on AIC removed only the variable sex from the full model. The AIC decreased slightly from 23316.43 to 23314.58, indicating only a marginal improvement in model quality. This suggests that the full model was already well specified and that removing predictors provides limited benefit. Since the reduction in AIC was small (ΔAIC ≈ 1.85), further improvements are more likely to come from modifying the model structure, such as introducing interaction terms or transforming the response variable, rather than simply removing predictors.
+
+```{r}
+interaction_model = lm(charges ~ age + bmi + children + smoker + region + sex +bmi:smoker,data = dataset)
+
+summary(interaction_model)
+AIC(full)
+AIC(interaction_model)
+
+```
+
+Based on the exploratory data analysis, smokers and non-smokers showed distinctly different patterns of medical charges. Therefore, an interaction term between BMI and smoking status was added to investigate whether the effect of BMI on medical charges differs between smokers and non-smokers.
+
+```{r}
+library(boot)
+interaction_glm = glm(charges ~ age + bmi + children + smoker + region + sex +bmi:smoker,data = dataset)
+
+set.seed(420)
+cv_interaction <- cv.glm(dataset, interaction_glm, K = 10)
+interaction_rmse <- sqrt(cv_interaction$delta[1])
+
+interaction_rmse
+```
+
+The interaction model substantially improved the model fit. The AIC decreased from 27115.51 for the full model to 26517.57, indicating a much better balance between model fit and model complexity. In addition, the adjusted R2 increased from 0.7496 to 0.8398, suggesting that the interaction model explains considerably more variation in medical charges than the original model.
+
+The interaction term BMI × smoker was highly significant (p < 2 × 10^{-16}), providing strong evidence that the effect of BMI on medical charges depends on smoking status. Specifically, the relationship between BMI and medical charges is much stronger for smokers than for non-smokers. This result is consistent with the pattern observed during the exploratory data analysis.
+
+Therefore, the interaction model was selected as a strong candidate for the final model and will be further evaluated using 10-fold cross validation.
+
+The interaction model achieved a cross-validated RMSE of 4863.74, compared with 6087.67 for the full model. This substantial reduction in RMSE indicates that the interaction model provides more accurate predictions on unseen data.
+
+Combined with the large reduction in AIC (27115.51 to 26517.57) and the increase in adjusted R2 (0.7496 to 0.8398), the interaction model demonstrates a clear improvement over the original full model. Therefore, the interaction model was selected as the strongest candidate model and was further compared with a log-transformed interaction model.
+
+```{r}
+dataset$log_charges <- log(dataset$charges)
+log_interaction <- lm(log_charges ~ age + sex + bmi + children + smoker + region +bmi:smoker,data = dataset)
+
+summary(log_interaction)
+```
+
+```{r}
+plot(log_interaction$fitted.values,
+     resid(log_interaction))
+abline(h = 0, col = "red")
+qqnorm(resid(log_interaction))
+qqline(resid(log_interaction), col = "red")
+shapiro.test(resid(log_interaction))
+```
+
+```{r}
+log_interaction_glm <- glm(log_charges ~ age + sex + bmi + children + smoker + region +bmi:smoker,data = dataset)
+set.seed(420)
+
+cv_log_interaction <- cv.glm(dataset,log_interaction_glm,K = 10)
+
+sqrt(cv_log_interaction$delta[1])
+```
+To further improve the model assumptions, a logarithmic transformation was applied to the response variable while retaining the BMI × smoker interaction. The residual plots showed a more homogeneous spread and the Q-Q plot was closer to the reference line, indicating an improvement in the normality and constant variance assumptions. However, since the response variable is now on the log scale, the resulting RMSE is not directly comparable with the RMSE obtained from models fitted to the original response variable.
+```{r}
+interaction_backward <- step(interaction_model,direction = "backward")
+AIC(interaction_backward)
+summary(interaction_backward)
+```
+
+In this project, several linear regression models were developed and compared to predict individual medical insurance charges. The full model was first established and evaluated using residual diagnostics and 10-fold cross validation. A backward selection procedure based on AIC produced only a negligible improvement, indicating that the original model was already reasonably specified.
+
+Based on the exploratory data analysis, an interaction between BMI and smoking status was introduced. The interaction model substantially improved the model performance, reducing the AIC from 27115.51 to 26517.57, increasing the adjusted R
+2
+ from 0.7496 to 0.8398, and lowering the 10-fold cross-validated RMSE from 6087.67 to 4863.74. A log-transformed interaction model was also explored to improve the regression assumptions. Although the transformation improved the residual diagnostics, its prediction error was measured on the log scale and therefore could not be directly compared with the models fitted on the original response scale. Considering both predictive performance and model interpretability, the BMI–smoker interaction model was selected as the final model.
